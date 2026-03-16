@@ -3,22 +3,19 @@ const path = require("path");
 const fs = require("fs");
 const RaceHistory = require("../models/RaceHistory");
 
-const PYTHON_SCRIPT = path.resolve(__dirname, "../../ml-engine/auto_train.py");
+const PYTHON_SCRIPT = path.resolve(__dirname, "../../ml-engine/engine.py");
 const PYTHON_BIN = process.env.PYTHON_PATH || "python3";
 
 /**
  * POST /api/race/run
- * Multer provides req.file (the uploaded CSV) and req.body.targetColumn
+ * Runs the ML engine, streaming stderr (logs) via SSE-style chunked response.
+ * Final JSON result arrives on stdout.
  */
 const runRace = async (req, res) => {
   const uploadedFile = req.file;
-
-  if (!uploadedFile) {
-    return res.status(400).json({ error: "No CSV file uploaded." });
-  }
+  if (!uploadedFile) return res.status(400).json({ error: "No CSV file uploaded." });
 
   const { targetColumn, datasetName } = req.body;
-
   if (!targetColumn) {
     fs.unlinkSync(uploadedFile.path);
     return res.status(400).json({ error: "targetColumn is required." });
@@ -27,9 +24,13 @@ const runRace = async (req, res) => {
   const csvPath = uploadedFile.path;
   const resolvedName = datasetName || uploadedFile.originalname;
 
-  let stdoutData = "";
-  let stderrData = "";
+  // Stream chunked JSON — each line is either a log or the final result
+  res.setHeader("Content-Type", "application/x-ndjson");
+  res.setHeader("Transfer-Encoding", "chunked");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("X-Accel-Buffering", "no");
 
+  let stdoutData = "";
   const python = spawn(PYTHON_BIN, [PYTHON_SCRIPT, csvPath, targetColumn]);
 
   python.stdout.on("data", (chunk) => {
@@ -37,36 +38,37 @@ const runRace = async (req, res) => {
   });
 
   python.stderr.on("data", (chunk) => {
-    stderrData += chunk.toString();
+    const lines = chunk.toString().split("\n").filter(Boolean);
+    lines.forEach((line) => {
+      if (line.startsWith("[LOG]")) {
+        const msg = line.replace("[LOG] ", "").trim();
+        res.write(JSON.stringify({ type: "log", message: msg }) + "\n");
+      }
+    });
   });
 
   python.on("close", async (code) => {
-    // Clean up temp file
     try { fs.unlinkSync(csvPath); } catch (_) {}
 
     if (code !== 0 || !stdoutData.trim()) {
-      console.error("Python stderr:", stderrData);
-      return res.status(500).json({
-        error: "ML engine failed.",
-        details: stderrData || "No output from Python process.",
-      });
+      res.write(JSON.stringify({ type: "error", error: "ML engine failed." }) + "\n");
+      res.end();
+      return;
     }
 
     let mlResult;
     try {
       mlResult = JSON.parse(stdoutData.trim());
-    } catch (parseErr) {
-      return res.status(500).json({
-        error: "Failed to parse ML engine output.",
-        raw: stdoutData,
-      });
+    } catch (_) {
+      res.write(JSON.stringify({ type: "error", error: "Failed to parse ML engine output." }) + "\n");
+      res.end();
+      return;
     }
 
     if (!mlResult.success) {
-      return res.status(422).json({
-        error: mlResult.error || "ML engine returned an error.",
-        trace: mlResult.trace,
-      });
+      res.write(JSON.stringify({ type: "error", error: mlResult.error || "ML engine error." }) + "\n");
+      res.end();
+      return;
     }
 
     // Persist to MongoDB
@@ -88,26 +90,24 @@ const runRace = async (req, res) => {
           rank: m.rank,
         })),
       });
-
-      return res.json({ ...mlResult, recordId: record._id });
+      mlResult.recordId = record._id;
     } catch (dbErr) {
-      console.error("MongoDB save error:", dbErr.message);
-      // Still return results even if DB save fails
-      return res.json({ ...mlResult, dbError: "Failed to save to leaderboard." });
+      mlResult.dbError = "Failed to save to leaderboard.";
     }
+
+    res.write(JSON.stringify({ type: "result", data: mlResult }) + "\n");
+    res.end();
   });
 
   python.on("error", (err) => {
     try { fs.unlinkSync(csvPath); } catch (_) {}
-    return res.status(500).json({
-      error: `Failed to spawn Python: ${err.message}. Is python3 installed?`,
-    });
+    res.write(JSON.stringify({ type: "error", error: `Failed to spawn Python: ${err.message}` }) + "\n");
+    res.end();
   });
 };
 
 /**
  * GET /api/race/leaderboard
- * Returns the 20 most recent race records
  */
 const getLeaderboard = async (req, res) => {
   try {

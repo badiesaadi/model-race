@@ -1,275 +1,224 @@
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import toast, { Toaster } from "react-hot-toast";
-import AnalyticsDashboard from "./AnalyticsDashboard";
+import MetricsPanel from "./MetricsPanel";
+import CodeBlueprint from "./CodeBlueprint";
+import SystemLogs from "./SystemLogs";
 
 const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 const MODEL_COLORS = {
-  "Logistic Regression": { track: "#00e5ff", glow: "#00e5ff55", emoji: "🔵" },
-  "Random Forest":       { track: "#00ff9d", glow: "#00ff9d55", emoji: "🌲" },
-  SVC:                   { track: "#ff6b35", glow: "#ff6b3555", emoji: "🔴" },
-  "Linear Regression":   { track: "#a78bfa", glow: "#a78bfa55", emoji: "🟣" },
-  SVR:                   { track: "#ffd60a", glow: "#ffd60a55", emoji: "🟡" },
+  "Logistic Regression": { track: "#00e5ff", glow: "#00e5ff44", emoji: "🔵" },
+  "Random Forest":       { track: "#00ff9d", glow: "#00ff9d44", emoji: "🌲" },
+  SVC:                   { track: "#ff6b35", glow: "#ff6b3544", emoji: "🔴" },
+  "Linear Regression":   { track: "#a78bfa", glow: "#a78bfa44", emoji: "🟣" },
+  SVR:                   { track: "#ffd60a", glow: "#ffd60a44", emoji: "🟡" },
+  MLP:                   { track: "#ff69b4", glow: "#ff69b444", emoji: "🤖" },
 };
-const getColor = (name) => MODEL_COLORS[name] || { track: "#ffffff", glow: "#ffffff33", emoji: "⚪" };
-const medal = (rank) => ["🥇","🥈","🥉"][rank-1] || `#${rank}`;
+const getColor = (n) => MODEL_COLORS[n] || { track: "#888", glow: "#88844", emoji: "⚪" };
+const medal = (r) => ["🥇","🥈","🥉"][r-1] || `#${r}`;
 
-// ─── Dark/Light Toggle ────────────────────────────────────────────────────────
-function ThemeToggle({ dark, setDark }) {
+// ─── Tabs ─────────────────────────────────────────────────────────────────────
+const PANES = [
+  { key: "race",     icon: "🏎️",  label: "Race"       },
+  { key: "metrics",  icon: "📊",  label: "Analytics"  },
+  { key: "code",     icon: "🧬",  label: "Blueprint"  },
+  { key: "logs",     icon: "🖥️",  label: "Logs"       },
+];
+
+function PaneTab({ pane, active, onClick, badge }) {
   return (
-    <button
-      onClick={() => setDark(!dark)}
-      className="fixed top-4 right-4 z-50 px-3 py-2 rounded-xl border text-xs font-bold transition-all"
-      style={{
-        background: dark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)",
-        borderColor: dark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.15)",
-        color: dark ? "#fff" : "#000",
-      }}
-    >
-      {dark ? "☀️ Light" : "🌙 Dark"}
+    <button onClick={onClick}
+      className={`flex items-center gap-2 px-4 py-2.5 text-sm font-bold rounded-xl transition-all relative ${active ? "bg-cyan-400/15 text-cyan-400 border border-cyan-400/30" : "text-white/40 hover:text-white/70 border border-transparent"}`}>
+      <span>{pane.icon}</span>
+      <span className="hidden sm:inline">{pane.label}</span>
+      {badge > 0 && <span className="absolute -top-1 -right-1 w-4 h-4 bg-cyan-400 text-black text-[10px] font-black rounded-full flex items-center justify-center">{badge}</span>}
     </button>
   );
 }
 
-// ─── Skeleton Loader ──────────────────────────────────────────────────────────
-function SkeletonRaceTrack() {
-  return (
-    <div className="space-y-4 my-8 animate-pulse">
-      {[1,2,3].map((i) => (
-        <div key={i} className="flex items-center gap-4">
-          <div className="w-44 h-4 bg-white/10 rounded-full" />
-          <div className="flex-1 h-10 bg-white/5 rounded-full overflow-hidden">
-            <motion.div
-              className="h-full bg-gradient-to-r from-white/5 via-white/10 to-white/5"
-              animate={{ x: ["-100%", "200%"] }}
-              transition={{ duration: 1.5, repeat: Infinity, ease: "linear", delay: i * 0.2 }}
-            />
-          </div>
-          <div className="w-28 h-4 bg-white/5 rounded-full" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// ─── Progress Bar ─────────────────────────────────────────────────────────────
-function TrainingProgressBar({ phase }) {
-  const phases = ["Uploading", "Preprocessing", "Training", "Analyzing"];
-  const idx = phases.indexOf(phase);
-  const pct = idx < 0 ? 0 : ((idx + 1) / phases.length) * 100;
-  return (
-    <div className="my-4">
-      <div className="flex justify-between text-xs text-white/40 mb-1">
-        <span>{phase || "Starting…"}</span>
-        <span>{Math.round(pct)}%</span>
-      </div>
-      <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
-        <motion.div
-          className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-blue-500"
-          initial={{ width: 0 }}
-          animate={{ width: `${pct}%` }}
-          transition={{ duration: 0.5 }}
-        />
-      </div>
-      <div className="flex justify-between mt-2">
-        {phases.map((p, i) => (
-          <span key={p} className={`text-xs ${i <= idx ? "text-cyan-400" : "text-white/20"}`}>
-            {i <= idx ? "✓" : "○"} {p}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-// ─── Drop Zone ────────────────────────────────────────────────────────────────
-function DropZone({ onFile, dark }) {
+// ─── Drop zone ────────────────────────────────────────────────────────────────
+function DropZone({ onFile }) {
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef();
-  const handleDrop = useCallback((e) => {
-    e.preventDefault(); setDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file && file.name.endsWith(".csv")) onFile(file);
-    else toast.error("Please upload a CSV file.");
-  }, [onFile]);
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
-      className={`relative border-2 border-dashed rounded-2xl p-12 text-center cursor-pointer transition-all duration-300 ${
-        dragging ? "border-cyan-400 bg-cyan-400/10 scale-[1.02]" : dark ? "border-white/20 hover:border-cyan-400/60 hover:bg-white/5" : "border-gray-300 hover:border-cyan-500/60 hover:bg-gray-50"
-      }`}
-      onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={handleDrop}
-      onClick={() => inputRef.current.click()}
-    >
-      <input ref={inputRef} type="file" accept=".csv" className="hidden" onChange={(e) => { if(e.target.files[0]) onFile(e.target.files[0]); }} />
-      <div className="text-5xl mb-4">📂</div>
-      <p className={`text-lg font-semibold ${dark ? "text-white/80" : "text-gray-700"}`}>Drop your CSV dataset here</p>
-      <p className={`text-sm mt-1 ${dark ? "text-white/40" : "text-gray-400"}`}>or click to browse — up to 50 MB</p>
+    <motion.div initial={{ opacity:0,y:20 }} animate={{ opacity:1,y:0 }}
+      className={`border-2 border-dashed rounded-2xl p-14 text-center cursor-pointer transition-all ${dragging?"border-cyan-400 bg-cyan-400/10":"border-white/15 hover:border-cyan-400/50 hover:bg-white/5"}`}
+      onDragOver={e=>{e.preventDefault();setDragging(true);}}
+      onDragLeave={()=>setDragging(false)}
+      onDrop={e=>{e.preventDefault();setDragging(false);const f=e.dataTransfer.files[0];if(f?.name.endsWith(".csv")||f?.name.endsWith(".json"))onFile(f);else toast.error("CSV or JSON only");}}
+      onClick={()=>inputRef.current.click()}>
+      <input ref={inputRef} type="file" accept=".csv,.json" className="hidden" onChange={e=>{if(e.target.files[0])onFile(e.target.files[0]);}} />
+      <div className="text-6xl mb-4 select-none">🗂️</div>
+      <p className="text-lg font-bold text-white/80">Drop any CSV or JSON dataset</p>
+      <p className="text-sm text-white/35 mt-2">Numerics · Categoricals · Text · Datetimes — all handled automatically</p>
+      <div className="flex justify-center gap-3 mt-5 flex-wrap">
+        {["📊 Auto-scaling","🔡 Smart encoding","📅 Datetime parsing","🔤 TF-IDF text","⚖️ Imbalance fix","🤖 MLP boss"].map(f=>(
+          <span key={f} className="text-xs px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-white/40">{f}</span>
+        ))}
+      </div>
     </motion.div>
   );
 }
 
-// ─── Race Track ───────────────────────────────────────────────────────────────
-function RaceTrack({ models, isRacing, isDone }) {
-  const maxScore = Math.max(...models.map((m) => Math.abs(m.score)), 0.001);
+// ─── Race track ───────────────────────────────────────────────────────────────
+function RaceTrack({ models, isDone }) {
+  const maxScore = Math.max(...models.map(m=>Math.abs(m.score||0)), 0.001);
   return (
-    <div className="space-y-4 my-8">
-      {models.map((model, idx) => {
-        const pct = isDone ? Math.max(5, (Math.abs(model.score) / maxScore) * 90) + 5 : isRacing ? 5 : 0;
-        const color = getColor(model.name);
+    <div className="space-y-4 my-6">
+      {models.map((m, idx) => {
+        const pct = isDone ? Math.max(6,(Math.abs(m.score)/maxScore)*88)+6 : 6;
+        const color = getColor(m.name);
+        const isMLP = m.name === "MLP";
         return (
-          <div key={model.name} className="flex items-center gap-4">
-            <div className="w-44 text-right shrink-0">
-              <p className="text-xs font-bold tracking-widest uppercase text-white/60">{model.name}</p>
+          <div key={m.name} className="flex items-center gap-4">
+            <div className="w-40 text-right shrink-0">
+              <p className="text-xs font-bold tracking-wider uppercase text-white/60 truncate">{m.name}</p>
+              {isMLP && <p className="text-[10px] text-pink-400 font-bold">👾 BOSS</p>}
             </div>
-            <div className="flex-1 relative h-10 rounded-full overflow-hidden bg-white/5 border border-white/10">
-              <div className="absolute inset-0 flex">{[...Array(20)].map((_,i)=><div key={i} className="flex-1 border-r border-white/5"/>)}</div>
-              <motion.div
-                className="absolute top-0 left-0 h-full rounded-full"
-                style={{ background: `linear-gradient(90deg, transparent, ${color.track}33, ${color.track})`, boxShadow: isDone ? `0 0 20px ${color.glow}` : "none" }}
-                initial={{ width: "0%" }}
-                animate={{ width: isRacing || isDone ? `${pct}%` : "0%" }}
-                transition={isDone ? { duration: 1.5, ease: [0.16,1,0.3,1], delay: idx*0.15 } : isRacing ? { duration: 2.5, ease: "easeInOut", delay: idx*0.3 } : { duration: 0 }}
-              />
-              <motion.div
-                className="absolute top-1/2 -translate-y-1/2 text-lg leading-none select-none"
-                initial={{ left: "0%" }}
-                animate={{ left: isRacing || isDone ? `calc(${pct}% - 20px)` : "0%" }}
-                transition={isDone ? { duration: 1.5, ease: [0.16,1,0.3,1], delay: idx*0.15 } : isRacing ? { duration: 2.5, ease: "easeInOut", delay: idx*0.3 } : {}}
-              >
+            <div className="flex-1 relative h-11 rounded-full overflow-hidden bg-white/[0.04] border border-white/[0.06]">
+              <div className="absolute inset-0 flex">{[...Array(24)].map((_,i)=><div key={i} className="flex-1 border-r border-white/[0.04]"/>)}</div>
+              <motion.div className="absolute top-0 left-0 h-full rounded-full"
+                style={{ background:`linear-gradient(90deg, transparent, ${color.track}22, ${color.track})`, boxShadow: isDone?`0 0 24px ${color.glow}`:undefined }}
+                initial={{ width:"0%" }} animate={{ width:`${pct}%` }}
+                transition={isDone?{duration:1.6,ease:[0.16,1,0.3,1],delay:idx*0.12}:{duration:2.5,ease:"easeInOut",delay:idx*0.25}} />
+              <motion.div className="absolute top-1/2 -translate-y-1/2 text-lg select-none"
+                initial={{ left:"0%" }} animate={{ left:`calc(${pct}% - 22px)` }}
+                transition={isDone?{duration:1.6,ease:[0.16,1,0.3,1],delay:idx*0.12}:{duration:2.5,ease:"easeInOut",delay:idx*0.25}}>
                 {color.emoji}
               </motion.div>
             </div>
-            <div className="w-28 shrink-0 text-left">
-              {isDone ? (
-                <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.5+idx*0.15 }} className="font-mono text-sm font-bold" style={{ color: color.track }}>
-                  {medal(model.rank)} {(model.score*100).toFixed(2)}%
-                </motion.span>
-              ) : <span className="text-white/30 text-xs">—</span>}
+            <div className="w-32 shrink-0">
+              {isDone && (
+                <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} transition={{ delay:0.6+idx*0.12 }}>
+                  <p className="text-sm font-black font-mono" style={{ color:color.track }}>{medal(m.rank)} {(m.score*100).toFixed(2)}%</p>
+                  <p className="text-[10px] text-white/30 font-mono">{m.executionTime}ms</p>
+                </motion.div>
+              )}
             </div>
           </div>
         );
       })}
       <div className="flex items-center gap-4">
-        <div className="w-44" />
-        <div className="flex-1 flex justify-end pr-[5%]">
-          <div className="h-12 w-px bg-white/30 border-l border-dashed border-white/50 relative">
-            <span className="absolute -top-6 -left-5 text-xs text-white/40 whitespace-nowrap">🏁 FINISH</span>
+        <div className="w-40" />
+        <div className="flex-1 flex justify-end pr-[6%]">
+          <div className="h-14 w-px border-l-2 border-dashed border-white/30 relative">
+            <span className="absolute -top-6 -left-6 text-xs text-white/30 whitespace-nowrap">🏁 FINISH</span>
           </div>
         </div>
-        <div className="w-28" />
+        <div className="w-32" />
       </div>
     </div>
   );
 }
 
-// ─── Winner Card ──────────────────────────────────────────────────────────────
+// ─── Winner card ──────────────────────────────────────────────────────────────
 function WinnerCard({ result }) {
-  const winner = result.models[0];
-  const color = getColor(winner.name);
+  const w = result.models[0];
+  const c = getColor(w.name);
+  const m = w.metrics || {};
+  const isClass = result.taskType === "Classification";
   return (
-    <motion.div
-      initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 200, damping: 18 }}
-      className="rounded-2xl p-6 border text-center relative overflow-hidden"
-      style={{ borderColor: color.track, background: `radial-gradient(ellipse at center, ${color.glow} 0%, transparent 70%)` }}
-    >
-      <div className="text-5xl mb-2">🏆</div>
-      <p className="text-xs uppercase tracking-widest text-white/40 mb-1">{result.taskType} Winner</p>
-      <h3 className="text-2xl font-black" style={{ color: color.track }}>{winner.name}</h3>
-      <p className="text-sm text-white/60 mt-1">{result.metric}: <span className="font-bold text-white">{(winner.score*100).toFixed(2)}%</span> · {winner.executionTime}ms</p>
+    <motion.div initial={{ opacity:0,scale:0.85 }} animate={{ opacity:1,scale:1 }} transition={{ type:"spring",stiffness:220,damping:20 }}
+      className="rounded-2xl p-5 border text-center"
+      style={{ borderColor:c.track, background:`radial-gradient(ellipse at center, ${c.glow} 0%, transparent 65%)` }}>
+      <div className="text-5xl mb-2">{w.name==="MLP"?"🤖":"🏆"}</div>
+      <p className="text-xs uppercase tracking-widest text-white/40 mb-1">{result.taskType} Champion</p>
+      <h3 className="text-2xl font-black" style={{ color:c.track }}>{w.name}</h3>
+      {isClass
+        ? <p className="text-sm text-white/50 mt-1">Acc <b className="text-white">{((m.accuracy||w.score)*100).toFixed(2)}%</b> · F1 <b className="text-white">{((m.f1||0)*100).toFixed(2)}%</b> · {w.executionTime}ms</p>
+        : <p className="text-sm text-white/50 mt-1">R² <b className="text-white">{(w.score).toFixed(4)}</b> · RMSE <b className="text-white">{(m.rmse||0).toFixed(4)}</b> · {w.executionTime}ms</p>
+      }
     </motion.div>
   );
 }
 
-// ─── Export Buttons ───────────────────────────────────────────────────────────
-function ExportButtons({ result }) {
-  const exportPDF = async () => {
-    try {
-      const { jsPDF } = await import("jspdf");
-      const doc = new jsPDF();
-      doc.setFontSize(18);
-      doc.text("Model Race — Race Report", 14, 22);
-      doc.setFontSize(11);
-      doc.text(`Dataset: ${result.datasetName || "Unknown"}`, 14, 34);
-      doc.text(`Task: ${result.taskType}  |  Metric: ${result.metric}  |  Winner: ${result.winner}`, 14, 42);
-      doc.text(`Rows: ${result.rowCount}  |  Features: ${result.featureCount}`, 14, 50);
-      doc.setFontSize(13);
-      doc.text("Model Results", 14, 64);
-      const rows = result.models.map((m) => [m.rank, m.name, `${(m.score*100).toFixed(2)}%`, `${m.executionTime}ms`]);
-      const { default: autoTable } = await import("jspdf-autotable");
-      autoTable(doc, { head: [["Rank","Model","Score","Time"]], body: rows, startY: 70, theme: "grid", headStyles: { fillColor: [0,180,220] } });
-      doc.save(`model-race-report-${Date.now()}.pdf`);
-      toast.success("PDF exported!");
-    } catch (e) {
-      toast.error("PDF export failed: " + e.message);
-    }
-  };
-
-  const downloadCSV = () => {
-    if (!result.preprocessedCsvB64) { toast.error("No preprocessed data available."); return; }
-    try {
-      const bytes = atob(result.preprocessedCsvB64);
-      const blob = new Blob([bytes], { type: "text/csv" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = "preprocessed_data.csv"; a.click();
-      URL.revokeObjectURL(url);
-      toast.success("Preprocessed CSV downloaded!");
-    } catch (e) {
-      toast.error("Download failed.");
-    }
-  };
-
+// ─── Column type pills ────────────────────────────────────────────────────────
+function ColumnTypePills({ columnTypes, imbalanceStrategy }) {
+  const ct = columnTypes || {};
+  const pills = [
+    { label:`${ct.numeric?.length||0} numeric`,    color:"cyan"   },
+    { label:`${ct.lowCardinality?.length||0} categ`, color:"green"  },
+    { label:`${ct.text?.length||0} text`,          color:"amber"  },
+    { label:`${ct.datetime?.length||0} datetime`,  color:"purple" },
+  ];
+  const colMap = { cyan:"bg-cyan-400/10 text-cyan-400", green:"bg-green-400/10 text-green-400", amber:"bg-amber-400/10 text-amber-400", purple:"bg-purple-400/10 text-purple-400" };
   return (
-    <div className="flex gap-3 mt-4">
-      <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} onClick={exportPDF}
-        className="flex-1 py-2.5 rounded-xl text-xs font-bold uppercase tracking-widest border border-cyan-400/30 text-cyan-400 hover:bg-cyan-400/10 transition-all">
-        📄 Export PDF Report
-      </motion.button>
-      <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} onClick={downloadCSV}
-        className="flex-1 py-2.5 rounded-xl text-xs font-bold uppercase tracking-widest border border-green-400/30 text-green-400 hover:bg-green-400/10 transition-all">
-        📥 Download Clean CSV
-      </motion.button>
+    <div className="flex flex-wrap gap-2 mb-4">
+      {pills.map(p=><span key={p.label} className={`text-xs px-2.5 py-1 rounded-full font-semibold ${colMap[p.color]}`}>{p.label}</span>)}
+      {imbalanceStrategy && imbalanceStrategy !== "balanced (no action needed)" && (
+        <span className="text-xs px-2.5 py-1 rounded-full bg-rose-400/10 text-rose-400 font-semibold">⚖️ {imbalanceStrategy}</span>
+      )}
     </div>
   );
 }
 
+// ─── Export button ────────────────────────────────────────────────────────────
+async function exportPDF(result) {
+  try {
+    const { jsPDF } = await import("jspdf");
+    const { default: autoTable } = await import("jspdf-autotable");
+    const doc = new jsPDF();
+    doc.setFontSize(18); doc.text("Model-Race Report v3", 14, 22);
+    doc.setFontSize(10);
+    doc.text(`Task: ${result.taskType}  |  Winner: ${result.winner}  |  Rows: ${result.rowCount}`, 14, 32);
+    doc.text(`Imbalance Strategy: ${result.imbalanceStrategy || "N/A"}`, 14, 40);
+    autoTable(doc, {
+      head:[["Rank","Model","Score","Accuracy","F1","RMSE","Time(ms)"]],
+      body: result.models.map(m=>[m.rank, m.name, `${(m.score*100).toFixed(2)}%`, m.metrics?.accuracy?(m.metrics.accuracy*100).toFixed(1)+"%":"—", m.metrics?.f1?(m.metrics.f1*100).toFixed(1)+"%":"—", m.metrics?.rmse||"—", m.executionTime]),
+      startY:50, theme:"grid", headStyles:{ fillColor:[0,180,220] }
+    });
+    doc.save(`model-race-v3-${Date.now()}.pdf`);
+    toast.success("PDF exported!");
+  } catch(e) { toast.error("PDF failed: "+e.message); }
+}
+
+function downloadCSV(result) {
+  if (!result.preprocessedCsvB64) { toast.error("No CSV available."); return; }
+  try {
+    const bytes = atob(result.preprocessedCsvB64);
+    const blob = new Blob([bytes],{type:"text/csv"});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href=url; a.download="clean_data.csv"; a.click();
+    URL.revokeObjectURL(url);
+    toast.success("Clean CSV downloaded!");
+  } catch(e) { toast.error("Download failed."); }
+}
+
 // ─── Leaderboard ──────────────────────────────────────────────────────────────
-function LeaderboardTable({ records }) {
+function Leaderboard({ records }) {
   if (!records.length) return null;
   return (
-    <motion.div initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }} className="mt-12">
-      <h2 className="text-lg font-black tracking-widest uppercase text-white/50 mb-4">📋 Historical Leaderboard</h2>
+    <div className="mt-12">
+      <h3 className="text-sm font-black tracking-widest uppercase text-white/40 mb-4">📋 Leaderboard</h3>
       <div className="rounded-xl overflow-hidden border border-white/10">
-        <table className="w-full text-sm">
-          <thead><tr className="bg-white/5 text-white/40 uppercase text-xs tracking-widest">
-            {["Dataset","Task","Winner","Score","Rows"].map(h=><th key={h} className="px-4 py-3 text-left">{h}</th>)}
+        <table className="w-full text-xs">
+          <thead><tr className="bg-white/5 text-white/30 uppercase text-[10px] tracking-widest">
+            {["Dataset","Task","Winner","Score","Rows","Date"].map(h=><th key={h} className="px-3 py-2 text-left">{h}</th>)}
           </tr></thead>
           <tbody>
-            {records.map((r, i) => {
+            {records.map((r,i)=>{
               const top = r.models?.sort((a,b)=>b.score-a.score)[0];
-              const color = getColor(top?.name||"");
+              const c = getColor(top?.name||"");
               return (
-                <tr key={r._id} className={`border-t border-white/5 ${i%2===0?"":"bg-white/[0.02]"}`}>
-                  <td className="px-4 py-3 text-white/70 truncate max-w-[160px]">{r.datasetName}</td>
-                  <td className="px-4 py-3"><span className={`text-xs px-2 py-0.5 rounded-full font-bold ${r.taskType==="Classification"?"bg-cyan-400/20 text-cyan-400":"bg-purple-400/20 text-purple-400"}`}>{r.taskType}</span></td>
-                  <td className="px-4 py-3 font-bold" style={{ color: color.track }}>{r.winner}</td>
-                  <td className="px-4 py-3 font-mono text-white/60">{top?`${(top.score*100).toFixed(1)}%`:"—"}</td>
-                  <td className="px-4 py-3 text-white/40">{r.rowCount?.toLocaleString()}</td>
+                <tr key={r._id} className={`border-t border-white/5 ${i%2?"bg-white/[0.015]":""}`}>
+                  <td className="px-3 py-2 text-white/60 truncate max-w-[120px]">{r.datasetName}</td>
+                  <td className="px-3 py-2"><span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${r.taskType==="Classification"?"bg-cyan-400/15 text-cyan-400":"bg-purple-400/15 text-purple-400"}`}>{r.taskType}</span></td>
+                  <td className="px-3 py-2 font-bold" style={{color:c.track}}>{r.winner}</td>
+                  <td className="px-3 py-2 font-mono text-white/50">{top?`${(top.score*100).toFixed(1)}%`:"—"}</td>
+                  <td className="px-3 py-2 text-white/35">{r.rowCount?.toLocaleString()}</td>
+                  <td className="px-3 py-2 text-white/25">{new Date(r.createdAt).toLocaleDateString()}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-    </motion.div>
+    </div>
   );
 }
 
-// ─── Main Dashboard ───────────────────────────────────────────────────────────
+// ─── Main ─────────────────────────────────────────────────────────────────────
 export default function AutoRaceDashboard() {
   const [dark, setDark] = useState(true);
   const [file, setFile] = useState(null);
@@ -279,181 +228,267 @@ export default function AutoRaceDashboard() {
   const [raceResult, setRaceResult] = useState(null);
   const [leaderboard, setLeaderboard] = useState([]);
   const [error, setError] = useState("");
-  const [isRacing, setIsRacing] = useState(false);
   const [isDone, setIsDone] = useState(false);
-  const [trainPhase, setTrainPhase] = useState("");
+  const [logs, setLogs] = useState([]);
+  const [activePane, setActivePane] = useState("race");
 
   const handleFile = useCallback((f) => {
-    setFile(f); setStatus("parsing"); setRaceResult(null); setError(""); setIsDone(false);
+    setFile(f); setStatus("parsing"); setRaceResult(null); setError(""); setIsDone(false); setLogs([]);
     const reader = new FileReader();
     reader.onload = (e) => {
       const firstLine = e.target.result.split("\n")[0];
       const cols = firstLine.split(",").map(c=>c.trim().replace(/^"|"$/g,"")).filter(Boolean);
       setColumns(cols); setTargetCol(cols[cols.length-1]||""); setStatus("ready");
-      toast.success(`Detected ${cols.length} columns`);
+      toast.success(`📄 ${f.name} — ${cols.length} columns detected`);
     };
-    reader.readAsText(f.slice(0,4096));
+    reader.readAsText(f.slice(0,8192));
   }, []);
 
   const fetchLeaderboard = useCallback(async () => {
-    try { const res = await fetch(`${API_BASE}/race/leaderboard`); const data = await res.json(); setLeaderboard(Array.isArray(data)?data:[]); }
-    catch(_) {}
+    try {
+      const r = await fetch(`${API_BASE}/race/leaderboard`);
+      const d = await r.json();
+      setLeaderboard(Array.isArray(d)?d:[]);
+    } catch(_) {}
   }, []);
 
   const startRace = useCallback(async () => {
     if (!file||!targetCol) return;
-    setStatus("racing"); setIsRacing(true); setIsDone(false); setError("");
-    setTrainPhase("Uploading");
+    setStatus("racing"); setIsDone(false); setError(""); setLogs([]);
+    setActivePane("logs"); // auto-switch to logs
     const form = new FormData();
     form.append("dataset", file); form.append("targetColumn", targetCol); form.append("datasetName", file.name);
     try {
-      toast.loading("Training models concurrently…", { id: "race" });
-      setTrainPhase("Preprocessing");
-      setTimeout(() => setTrainPhase("Training"), 800);
-      setTimeout(() => setTrainPhase("Analyzing"), 2000);
-      const res = await fetch(`${API_BASE}/race/run`, { method: "POST", body: form });
-      const data = await res.json();
-      toast.dismiss("race");
-      if (!res.ok||data.error) throw new Error(data.error||"Race failed");
-      setRaceResult(data); setStatus("done"); setIsRacing(false);
-      toast.success(`🏆 ${data.winner} wins with ${(data.models[0].score*100).toFixed(1)}% ${data.metric}!`);
-      setTimeout(()=>setIsDone(true), 400);
-      fetchLeaderboard();
+      const res = await fetch(`${API_BASE}/race/run`, { method:"POST", body:form });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop(); // keep incomplete line
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const obj = JSON.parse(line);
+            if (obj.type === "log") {
+              setLogs(prev => [...prev, { message: obj.message }]);
+            } else if (obj.type === "result") {
+              const data = obj.data;
+              setRaceResult(data);
+              setStatus("done");
+              setIsDone(true);
+              setActivePane("race");
+              toast.success(`🏆 ${data.winner} wins! ${(data.models[0].score*100).toFixed(1)}% ${data.metric}`);
+              fetchLeaderboard();
+            } else if (obj.type === "error") {
+              throw new Error(obj.error);
+            }
+          } catch(parseErr) {
+            // not JSON, ignore
+          }
+        }
+      }
     } catch(err) {
-      toast.dismiss("race");
-      setError(err.message); setStatus("error"); setIsRacing(false);
+      setError(err.message); setStatus("error");
       toast.error(err.message);
     }
   }, [file, targetCol, fetchLeaderboard]);
 
   const reset = () => {
     setFile(null); setColumns([]); setTargetCol(""); setStatus("idle");
-    setRaceResult(null); setError(""); setIsRacing(false); setIsDone(false); setTrainPhase("");
+    setRaceResult(null); setError(""); setIsDone(false); setLogs([]); setActivePane("race");
   };
 
-  const bg = dark ? "#080c14" : "#f4f6fa";
-  const textPrimary = dark ? "#ffffff" : "#0d1420";
+  const bg = dark ? "bg-[#060a12]" : "bg-[#f2f4f8]";
+  const isRacing = status === "racing";
 
   return (
-    <div className="min-h-screen overflow-x-hidden" style={{ background: bg, color: textPrimary, fontFamily: "'Syne', sans-serif" }}>
-      <Toaster position="top-right" toastOptions={{ style: { background: dark?"#0d1420":"#fff", color: dark?"#fff":"#000", border: "1px solid rgba(0,229,255,0.3)" }, duration: 3500 }} />
-      <ThemeToggle dark={dark} setDark={setDark} />
+    <div className={`min-h-screen ${bg} overflow-x-hidden`} style={{ fontFamily:"'Syne',sans-serif" }}>
+      <Toaster position="top-right" toastOptions={{ style:{ background:dark?"#0d1420":"#fff", color:dark?"#fff":"#000", border:"1px solid rgba(0,229,255,0.25)", fontSize:"13px" }, duration:3500 }} />
 
-      {/* Background */}
-      <div className="fixed inset-0 pointer-events-none opacity-20" style={{ backgroundImage: `linear-gradient(rgba(0,229,255,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(0,229,255,0.07) 1px, transparent 1px)`, backgroundSize: "60px 60px" }} />
-      <div className="fixed top-0 left-1/2 -translate-x-1/2 w-[800px] h-[400px] rounded-full bg-cyan-500/10 blur-[120px] pointer-events-none" />
+      {/* Dark toggle */}
+      <button onClick={()=>setDark(!dark)} className="fixed top-4 right-4 z-50 px-3 py-2 rounded-xl border border-white/20 bg-white/5 text-xs font-bold text-white/60 hover:text-white transition-colors">
+        {dark?"☀️":"🌙"}
+      </button>
 
-      <div className="relative max-w-4xl mx-auto px-6 py-16">
+      {/* BG effects */}
+      <div className="fixed inset-0 pointer-events-none" style={{ backgroundImage:`linear-gradient(rgba(0,229,255,0.04) 1px,transparent 1px),linear-gradient(90deg,rgba(0,229,255,0.04) 1px,transparent 1px)`, backgroundSize:"64px 64px", opacity:dark?1:0.3 }} />
+      <div className="fixed top-0 left-1/2 -translate-x-1/2 w-[900px] h-[350px] rounded-full bg-cyan-500/8 blur-[140px] pointer-events-none" />
+
+      <div className="relative max-w-5xl mx-auto px-5 py-14">
         {/* Header */}
-        <motion.header initial={{ opacity:0, y:-30 }} animate={{ opacity:1, y:0 }} className="text-center mb-14">
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-cyan-400/30 bg-cyan-400/5 text-xs text-cyan-400 tracking-widest uppercase mb-6">🏎️ Auto-ML Arena v2</div>
-          <h1 className="text-5xl md:text-6xl font-black tracking-tight" style={{ background: "linear-gradient(135deg, currentColor 30%, #00e5ff)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>Model Race</h1>
-          <p className={`mt-3 text-lg max-w-lg mx-auto ${dark?"text-white/40":"text-gray-500"}`}>Upload any CSV. Pick a target. Watch your models race to the finish.</p>
-        </motion.header>
+        <motion.div initial={{ opacity:0,y:-24 }} animate={{ opacity:1,y:0 }} className="text-center mb-12">
+          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-cyan-400/25 bg-cyan-400/5 text-xs text-cyan-400 tracking-widest uppercase mb-5">
+            🏎️ Universal Auto-ML Arena v3
+          </div>
+          <h1 className={`text-5xl md:text-7xl font-black tracking-tight leading-none ${dark?"text-white":"text-gray-900"}`}
+            style={{ background:"linear-gradient(135deg, currentColor 40%, #00e5ff 100%)", WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent" }}>
+            Model Race
+          </h1>
+          <p className={`mt-3 text-base max-w-xl mx-auto ${dark?"text-white/40":"text-gray-500"}`}>
+            Upload any dataset. The engine handles everything — scaling, encoding, text, datetime, imbalance, and an MLP boss challenger.
+          </p>
+        </motion.div>
 
         <AnimatePresence mode="wait">
-          {/* Upload */}
-          {status === "idle" && <motion.div key="upload" exit={{ opacity:0, y:-20 }}><DropZone onFile={handleFile} dark={dark} /></motion.div>}
+          {/* IDLE */}
+          {status === "idle" && (
+            <motion.div key="idle" exit={{ opacity:0,y:-12 }}>
+              <DropZone onFile={handleFile} />
+              {leaderboard.length > 0 && <Leaderboard records={leaderboard} />}
+              {leaderboard.length === 0 && (
+                <motion.button initial={{ opacity:0 }} animate={{ opacity:1 }} transition={{ delay:1 }}
+                  onClick={fetchLeaderboard} className="mt-10 w-full text-xs text-white/20 hover:text-white/40 transition-colors">
+                  View leaderboard →
+                </motion.button>
+              )}
+            </motion.div>
+          )}
 
-          {/* Configure */}
-          {(status === "ready" || status === "racing") && (
-            <motion.div key="configure" initial={{ opacity:0, y:20 }} animate={{ opacity:1, y:0 }} exit={{ opacity:0 }} className="space-y-6">
-              <div className={`flex items-center gap-3 rounded-xl px-4 py-3 border ${dark?"bg-white/5 border-white/10":"bg-gray-100 border-gray-200"}`}>
+          {/* CONFIGURE */}
+          {(status === "ready" || status === "racing") && !raceResult && (
+            <motion.div key="config" initial={{ opacity:0,y:16 }} animate={{ opacity:1,y:0 }} exit={{ opacity:0 }} className="space-y-5">
+              {/* File info */}
+              <div className={`flex items-center gap-3 rounded-xl px-4 py-3 border ${dark?"bg-white/5 border-white/10":"bg-white border-gray-200"}`}>
                 <span className="text-2xl">📄</span>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold truncate">{file?.name}</p>
+                  <p className={`text-sm font-semibold truncate ${dark?"text-white":"text-gray-800"}`}>{file?.name}</p>
                   <p className={`text-xs ${dark?"text-white/40":"text-gray-400"}`}>{columns.length} columns detected</p>
                 </div>
-                <button onClick={reset} className={`text-xs px-2 py-1 rounded hover:bg-white/5 transition-colors ${dark?"text-white/30 hover:text-white/70":"text-gray-400 hover:text-gray-600"}`}>✕ Change</button>
+                <button onClick={reset} className="text-xs text-white/30 hover:text-white/70 px-2 py-1 rounded hover:bg-white/5 transition-colors">✕</button>
               </div>
 
+              {/* Target select */}
               <div>
                 <label className={`block text-xs uppercase tracking-widest mb-2 ${dark?"text-white/40":"text-gray-500"}`}>Target Variable</label>
-                <select value={targetCol} onChange={(e)=>setTargetCol(e.target.value)} disabled={status==="racing"}
-                  className={`w-full rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-1 focus:ring-cyan-400/30 transition-all disabled:opacity-50 ${dark?"bg-white/5 border border-white/10 text-white":"bg-white border border-gray-200 text-gray-800"}`}>
-                  {columns.map(col=><option key={col} value={col} style={{ background: dark?"#080c14":"#fff" }}>{col}</option>)}
+                <select value={targetCol} onChange={e=>setTargetCol(e.target.value)} disabled={isRacing}
+                  className={`w-full rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-1 focus:ring-cyan-400/30 disabled:opacity-50 ${dark?"bg-white/5 border border-white/10 text-white":"bg-white border border-gray-200 text-gray-800"}`}>
+                  {columns.map(c=><option key={c} value={c} style={{ background:dark?"#060a12":"#fff" }}>{c}</option>)}
                 </select>
-                <p className={`text-xs mt-1.5 ${dark?"text-white/30":"text-gray-400"}`}>The engine will auto-detect Classification vs Regression</p>
+                <p className={`text-xs mt-1.5 ${dark?"text-white/25":"text-gray-400"}`}>Auto-detection: Classification if categorical or low unique integers, otherwise Regression</p>
               </div>
 
-              {status !== "racing" && (
+              {/* Go / spinner */}
+              {!isRacing && (
                 <motion.button whileHover={{ scale:1.02 }} whileTap={{ scale:0.97 }} onClick={startRace}
-                  className="w-full py-4 rounded-xl font-black text-base tracking-widest uppercase text-black transition-all"
-                  style={{ background: "linear-gradient(135deg, #00e5ff, #0070f3)", boxShadow: "0 0 30px #00e5ff33" }}>
+                  className="w-full py-4 rounded-xl font-black text-base tracking-widest uppercase text-black"
+                  style={{ background:"linear-gradient(135deg,#00e5ff,#0068f0)", boxShadow:"0 0 40px rgba(0,229,255,0.25)" }}>
                   🚦 Start the Race
                 </motion.button>
               )}
 
-              {status === "racing" && (
-                <div className="space-y-4">
-                  <TrainingProgressBar phase={trainPhase} />
-                  <SkeletonRaceTrack />
+              {isRacing && (
+                <div className="space-y-3">
+                  <div className={`rounded-xl border p-4 ${dark?"bg-white/[0.03] border-white/10":"bg-white border-gray-200"}`}>
+                    <div className="flex items-center gap-3 mb-3">
+                      <motion.div animate={{ rotate:360 }} transition={{ repeat:Infinity,duration:1,ease:"linear" }} className="text-xl">⚙️</motion.div>
+                      <p className={`text-sm font-semibold ${dark?"text-white/80":"text-gray-700"}`}>Training models concurrently…</p>
+                    </div>
+                    <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
+                      <motion.div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-blue-500" animate={{ width:["10%","90%","10%"] }} transition={{ duration:3,repeat:Infinity,ease:"easeInOut" }} />
+                    </div>
+                  </div>
+                  <SystemLogs logs={logs} isRunning={true} />
                 </div>
               )}
             </motion.div>
           )}
 
-          {/* Results */}
-          {status === "done" && raceResult && (
-            <motion.div key="results" initial={{ opacity:0 }} animate={{ opacity:1 }} className="space-y-6">
-              {/* Stats pills */}
+          {/* RESULTS */}
+          {raceResult && status === "done" && (
+            <motion.div key="results" initial={{ opacity:0 }} animate={{ opacity:1 }} className="space-y-5">
+              {/* Stats row */}
               <div className="flex flex-wrap gap-2">
-                {[["Task",raceResult.taskType],["Rows",raceResult.rowCount?.toLocaleString()],["Features",raceResult.featureCount],["Metric",raceResult.metric],["Missing→Filled",raceResult.missingValuesFilled]].map(([l,v])=>(
-                  <span key={l} className={`px-3 py-1 rounded-full text-xs border ${dark?"bg-white/5 border-white/10 text-white/60":"bg-white border-gray-200 text-gray-600"}`}>
-                    <span className={dark?"text-white/30":"text-gray-400"}>{l}: </span><span className="font-semibold">{v}</span>
+                {[["Task",raceResult.taskType],["Rows",raceResult.rowCount?.toLocaleString()],["Features",raceResult.featureCount],["Missing→Fixed",raceResult.missingValuesFilled]].map(([l,v])=>(
+                  <span key={l} className={`text-xs px-3 py-1 rounded-full border ${dark?"bg-white/5 border-white/10 text-white/55":"bg-white border-gray-200 text-gray-600"}`}>
+                    <span className="opacity-50">{l}: </span><b>{v}</b>
                   </span>
                 ))}
               </div>
 
-              <RaceTrack models={raceResult.models} isRacing={false} isDone={isDone} />
-              <WinnerCard result={raceResult} />
+              <ColumnTypePills columnTypes={raceResult.columnTypes} imbalanceStrategy={raceResult.imbalanceStrategy} />
 
-              {/* Model cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {raceResult.models.map((m,i)=>{
-                  const color = getColor(m.name);
-                  return (
-                    <motion.div key={m.name} initial={{ opacity:0, y:20 }} animate={{ opacity:1, y:0 }} transition={{ delay:0.6+i*0.1 }}
-                      className={`rounded-xl p-4 border ${dark?"bg-white/[0.03]":"bg-white"}`} style={{ borderColor: `${color.track}40` }}>
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-lg">{color.emoji}</span>
-                        <span className={`text-xs font-mono ${dark?"text-white/30":"text-gray-400"}`}>{m.executionTime}ms</span>
-                      </div>
-                      <p className="text-sm font-bold" style={{ color: color.track }}>{m.name}</p>
-                      <p className="text-xl font-black mt-1">{(m.score*100).toFixed(2)}<span className={`text-xs font-normal ml-1 ${dark?"text-white/40":"text-gray-400"}`}>%</span></p>
-                      <p className={`text-xs mt-0.5 ${dark?"text-white/30":"text-gray-400"}`}>{raceResult.metric}</p>
-                    </motion.div>
-                  );
-                })}
+              {/* Pane navigation */}
+              <div className={`flex gap-1 p-1.5 rounded-2xl border ${dark?"bg-white/[0.03] border-white/10":"bg-white border-gray-200"}`}>
+                {PANES.map(p=>(
+                  <PaneTab key={p.key} pane={p} active={activePane===p.key} onClick={()=>setActivePane(p.key)}
+                    badge={p.key==="logs"?logs.length:0} />
+                ))}
               </div>
 
-              <ExportButtons result={raceResult} />
-              <AnalyticsDashboard result={raceResult} />
+              {/* Panes */}
+              <AnimatePresence mode="wait">
+                {activePane === "race" && (
+                  <motion.div key="pane-race" initial={{ opacity:0,x:12 }} animate={{ opacity:1,x:0 }} exit={{ opacity:0,x:-12 }} className="space-y-4">
+                    <RaceTrack models={raceResult.models} isDone={isDone} />
+                    <WinnerCard result={raceResult} />
+                    {/* Model cards grid */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      {raceResult.models.map((m,i)=>{
+                        const c=getColor(m.name);
+                        return (
+                          <motion.div key={m.name} initial={{ opacity:0,y:16 }} animate={{ opacity:1,y:0 }} transition={{ delay:0.5+i*0.1 }}
+                            className={`rounded-xl p-3 border ${dark?"bg-white/[0.03]":"bg-white"}`} style={{ borderColor:`${c.track}30` }}>
+                            <div className="flex justify-between items-start mb-2">
+                              <span className="text-base">{c.emoji}</span>
+                              <span className={`text-[10px] font-mono ${dark?"text-white/30":"text-gray-400"}`}>{m.executionTime}ms</span>
+                            </div>
+                            <p className="text-xs font-bold truncate" style={{ color:c.track }}>{m.name}</p>
+                            <p className={`text-lg font-black font-mono mt-1 ${dark?"text-white":"text-gray-800"}`}>{(m.score*100).toFixed(1)}<span className="text-xs font-normal opacity-50">%</span></p>
+                          </motion.div>
+                        );
+                      })}
+                    </div>
+                    {/* Export row */}
+                    <div className="flex gap-3">
+                      <button onClick={()=>exportPDF(raceResult)} className="flex-1 py-2.5 rounded-xl text-xs font-bold uppercase tracking-widest border border-cyan-400/25 text-cyan-400 hover:bg-cyan-400/10 transition-all">📄 Export PDF</button>
+                      <button onClick={()=>downloadCSV(raceResult)} className="flex-1 py-2.5 rounded-xl text-xs font-bold uppercase tracking-widest border border-green-400/25 text-green-400 hover:bg-green-400/10 transition-all">📥 Download Clean CSV</button>
+                    </div>
+                    <button onClick={reset} className={`w-full py-3 rounded-xl border text-xs font-bold uppercase tracking-widest transition-all ${dark?"border-white/10 text-white/40 hover:text-white hover:border-white/30":"border-gray-200 text-gray-500 hover:border-gray-400"}`}>↺ New Race</button>
+                  </motion.div>
+                )}
 
-              <motion.button whileHover={{ scale:1.02 }} whileTap={{ scale:0.97 }} onClick={reset}
-                className={`w-full py-3 rounded-xl border text-sm font-semibold tracking-widest uppercase transition-all ${dark?"border-white/10 text-white/50 hover:text-white hover:border-white/30":"border-gray-200 text-gray-500 hover:text-gray-800 hover:border-gray-300"}`}>
-                ↺ Race Another Dataset
-              </motion.button>
+                {activePane === "metrics" && (
+                  <motion.div key="pane-metrics" initial={{ opacity:0,x:12 }} animate={{ opacity:1,x:0 }} exit={{ opacity:0,x:-12 }}>
+                    <MetricsPanel result={raceResult} />
+                  </motion.div>
+                )}
+
+                {activePane === "code" && (
+                  <motion.div key="pane-code" initial={{ opacity:0,x:12 }} animate={{ opacity:1,x:0 }} exit={{ opacity:0,x:-12 }}>
+                    <div className="mb-3">
+                      <p className={`text-sm ${dark?"text-white/60":"text-gray-600"}`}>
+                        Below is the exact Python pipeline that produced the winning model — ready to copy, modify, and run.
+                      </p>
+                    </div>
+                    <CodeBlueprint code={raceResult.codeBlueprint} dark={dark} />
+                  </motion.div>
+                )}
+
+                {activePane === "logs" && (
+                  <motion.div key="pane-logs" initial={{ opacity:0,x:12 }} animate={{ opacity:1,x:0 }} exit={{ opacity:0,x:-12 }}>
+                    <SystemLogs logs={logs} isRunning={isRacing} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <Leaderboard records={leaderboard} />
             </motion.div>
           )}
 
-          {/* Error */}
+          {/* ERROR */}
           {status === "error" && (
-            <motion.div key="error" initial={{ opacity:0 }} animate={{ opacity:1 }} className="rounded-xl p-6 border border-red-500/30 bg-red-500/5 text-center">
-              <div className="text-4xl mb-3">💥</div>
+            <motion.div key="error" initial={{ opacity:0 }} animate={{ opacity:1 }} className="rounded-2xl p-8 border border-red-500/25 bg-red-500/5 text-center">
+              <div className="text-5xl mb-3">💥</div>
               <p className="text-red-400 font-semibold">{error}</p>
-              <button onClick={reset} className="mt-4 text-xs text-white/40 hover:text-white transition-colors">Try again →</button>
+              <button onClick={reset} className="mt-5 text-xs text-white/35 hover:text-white transition-colors">Try again →</button>
             </motion.div>
           )}
         </AnimatePresence>
-
-        {leaderboard.length > 0 && <LeaderboardTable records={leaderboard} />}
-        {leaderboard.length === 0 && status === "idle" && (
-          <motion.button initial={{ opacity:0 }} animate={{ opacity:1 }} transition={{ delay:1 }} onClick={fetchLeaderboard}
-            className="mt-12 w-full text-xs text-white/20 hover:text-white/40 transition-colors">
-            View leaderboard →
-          </motion.button>
-        )}
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 {
   "name": "model-race-frontend",
-  "version": "2.0.0",
-  "description": "Model-Race Auto-ML Arena - React Frontend v2",
+  "version": "3.0.0",
+  "description": "Model-Race Universal Auto-ML Arena",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,6 +16,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-hot-toast": "^2.4.1",
+    "react-syntax-highlighter": "^15.5.0",
     "recharts": "^2.12.7"
   },
   "devDependencies": {
